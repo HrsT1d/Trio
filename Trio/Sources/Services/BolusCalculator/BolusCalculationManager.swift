@@ -321,7 +321,10 @@ final class BaseBolusCalculationManager: BolusCalculationManager, Injectable {
                 maxCOB: maxCOB,
                 minPredBG: minPredBG ?? bolusVars.minPredBG,
                 rawBG: glucoseVars.rawBG,
-                lastLoopDate: lastLoopDate
+                lastLoopDate: lastLoopDate,
+                eventualBG: bolusVars.evBG,
+                orefCob: Decimal(bolusVars.cob),
+                useOrefPrediction: settingsManager.settings.bolusFromOrefPrediction
             )
         } catch {
             // Return default values in case of error

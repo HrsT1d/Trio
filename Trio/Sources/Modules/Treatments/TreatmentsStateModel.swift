@@ -66,6 +66,15 @@ extension Treatments {
         var iobInsulinReduction: Decimal = 0
         var wholeCalc: Decimal = 0
         var factoredInsulin: Decimal = 0
+        /// c330: the calculator's own full bolus and the one from oref's prediction, to compare
+        var classicWholeCalc: Decimal = 0
+        var classicInsulinCalculated: Decimal = 0
+        var orefWholeCalc: Decimal?
+        var orefEventualBG: Decimal = 0
+        var orefCorrectionInsulin: Decimal = 0
+        var orefNewCarbsInsulin: Decimal = 0
+        var orefInsulinCalculated: Decimal = 0
+        var usedOrefPrediction = false
         var insulinCalculated: Decimal = 0
         var fraction: Decimal = 0
         var basal: Decimal = 0
@@ -542,6 +551,14 @@ extension Treatments {
                 wholeCalc = result.wholeCalc
                 factoredInsulin = result.factoredInsulin
                 fifteenMinInsulin = result.fifteenMinutesInsulin
+                classicWholeCalc = result.classicWholeCalc ?? result.wholeCalc
+                classicInsulinCalculated = result.classicInsulinCalculated ?? result.insulinCalculated
+                orefWholeCalc = result.orefWholeCalc
+                orefEventualBG = result.orefEventualBG ?? 0
+                orefCorrectionInsulin = result.orefCorrectionInsulin ?? 0
+                orefNewCarbsInsulin = result.orefNewCarbsInsulin ?? 0
+                orefInsulinCalculated = result.orefInsulinCalculated ?? 0
+                usedOrefPrediction = result.usedOrefPrediction
             }
 
             return apsManager.roundBolus(amount: result.insulinCalculated)

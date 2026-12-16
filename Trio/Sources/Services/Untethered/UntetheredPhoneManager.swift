@@ -2356,7 +2356,8 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
                 fattyMeals: settings.fattyMeals,
                 fattyMealFactor: settings.fattyMealFactor,
                 sweetMeals: settings.sweetMeals,
-                sweetMealFactor: settings.sweetMealFactor
+                sweetMealFactor: settings.sweetMealFactor,
+                fromOrefPrediction: settings.bolusFromOrefPrediction
             ),
             glucoseColorScheme: settings.glucoseColorScheme.rawValue,
             lastDetermination: await determinationStorage.getOrefDeterminationNotYetUploadedToNightscout(
