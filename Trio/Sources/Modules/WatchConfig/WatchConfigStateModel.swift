@@ -1,5 +1,6 @@
 import Combine
 import ConnectIQ
+import G7SensorKit
 import LoopKit
 import SwiftUI
 
@@ -12,6 +13,13 @@ extension WatchConfig {
         @Published var devices: [IQDevice] = []
         @Published var confirmBolusFaster = false
         @Published var showForecastWatch = false
+        @Published var allowUntetheredStartWithoutPhoneWatch = false
+        @Published var fallbackLoopWatch = false
+        @Published var untetheredWorkoutWatch = false
+        @Published var watchGlanceLayout: WatchGlanceLayout = .standard
+        @Published var watchGlanceEnabled = true
+        @Published var untetheredModeWatch = true
+        @Published var nightscoutUploadWatch = false
         @Published var watchUsageMode: WatchUsageMode = .companion
         @Published var useCriticalAlertsWatch = false
         @Published var watchBatteryToNightscout = false
@@ -19,6 +27,8 @@ extension WatchConfig {
         @Published var cgmSharesWithWatch = false
         @Published var cgmName = ""
         @Published var watchReadsSensor = false
+        /// The watch reads a directly paired G7 itself (on this branch without a Read on Apple Watch toggle).
+        @Published var watchReadsG7Directly = false
         @Published var uploadWatchReadingsToNightscout = false
         @Published var complicationCornerValue: WatchComplicationValue = WatchComplicationDefaults.cornerValue
         @Published var complicationSecondaryValue: WatchComplicationValue = WatchComplicationDefaults.secondaryValue
@@ -39,6 +49,15 @@ extension WatchConfig {
             subscribeSetting(\.garminSettings, on: $garminSettings) { garminSettings = $0 }
             subscribeSetting(\.confirmBolusFaster, on: $confirmBolusFaster) { confirmBolusFaster = $0 }
             subscribeSetting(\.showForecastWatch, on: $showForecastWatch) { showForecastWatch = $0 }
+            subscribeSetting(\.allowUntetheredStartWithoutPhoneWatch, on: $allowUntetheredStartWithoutPhoneWatch) {
+                allowUntetheredStartWithoutPhoneWatch = $0
+            }
+            subscribeSetting(\.fallbackLoopWatch, on: $fallbackLoopWatch) { fallbackLoopWatch = $0 }
+            subscribeSetting(\.untetheredWorkoutWatch, on: $untetheredWorkoutWatch) { untetheredWorkoutWatch = $0 }
+            subscribeSetting(\.watchGlanceLayout, on: $watchGlanceLayout) { watchGlanceLayout = $0 }
+            subscribeSetting(\.watchGlanceEnabled, on: $watchGlanceEnabled) { watchGlanceEnabled = $0 }
+            subscribeSetting(\.untetheredModeWatch, on: $untetheredModeWatch) { untetheredModeWatch = $0 }
+            subscribeSetting(\.nightscoutUploadWatch, on: $nightscoutUploadWatch) { nightscoutUploadWatch = $0 }
             subscribeSetting(\.watchUsageMode, on: $watchUsageMode) { watchUsageMode = $0 }
             subscribeSetting(\.useCriticalAlertsWatch, on: $useCriticalAlertsWatch) { useCriticalAlertsWatch = $0 }
             subscribeSetting(\.uploadWatchReadingsToNightscout, on: $uploadWatchReadingsToNightscout) {
@@ -60,9 +79,12 @@ extension WatchConfig {
         /// The CGM manager's own Read on Apple Watch is the source; this only shows it.
         func refreshWatchSensor() {
             let cgm = fetchGlucoseManager.cgmManager
-            cgmSharesWithWatch = cgm is DeviceConfigurationSharing
+            // off while the watch reads with its own reader (G7Direct): see PluginSource.supportsWatchDirectRead
+            cgmSharesWithWatch = false
             cgmName = cgm?.localizedTitle ?? ""
             watchReadsSensor = (cgm as? DeviceConfigurationSharing)?.isConfigurationSharingEnabled ?? false
+            watchReadsG7Directly = (cgm as? G7CGMManager)
+                .map { $0.state.sessionMode == .direct && $0.state.sensorID != nil } ?? false
         }
 
         static func previewRingStops(for settings: TrioSettings) -> [ComplicationRingStop] {

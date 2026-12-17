@@ -33,8 +33,11 @@ extension Home {
         @State var pendingPump: PumpCatalogEntry?
         @State var pendingCGM: CGMCatalogEntry?
         @State var showSnoozeSheet: Bool = false
+        /// Watch mode's sheet, from a long press on the pump panel.
+        @State var showWatchModeSheet: Bool = false
         @State var showManualGlucose: Bool = false
         @State var showReleaseNotes: Bool = false
+        @State var showUntetheredAuditFinding: Bool = false
         @ObservedObject var releaseNotesService = ReleaseNotesService.shared
         // Pull-down-to-force-loop (see HomeRootView+Refresh.swift)
         @State var pullOffset: CGFloat = 0
@@ -297,6 +300,12 @@ extension Home {
             .sheet(isPresented: $state.isLegendPresented) {
                 ChartLegendView(state: state)
             }
+            .sheet(isPresented: $showWatchModeSheet) {
+                UntetheredStartSheet(
+                    manager: resolver.resolve(UntetheredPhoneManager.self)!,
+                    isPresented: $showWatchModeSheet
+                )
+            }
             .sheet(isPresented: $showSnoozeSheet) {
                 SnoozeAlertsSheetView(resolver: resolver, isPresented: $showSnoozeSheet)
             }
@@ -322,12 +331,15 @@ extension Home {
             )
             .sheet(isPresented: $state.shouldDisplayPumpSetupSheet) {
                 if let pumpManager = state.provider.apsManager.pumpManager {
-                    PumpConfig.PumpSettingsView(
-                        pumpManager: pumpManager,
-                        bluetoothManager: state.provider.apsManager.bluetoothManager!,
-                        completionDelegate: state,
-                        setupDelegate: state
-                    )
+                    // c333: the pod's settings only once the iPhone has the pump
+                    UntetheredPumpSettingsGate(manager: resolver.resolve(UntetheredPhoneManager.self)!) {
+                        PumpConfig.PumpSettingsView(
+                            pumpManager: pumpManager,
+                            bluetoothManager: state.provider.apsManager.bluetoothManager!,
+                            completionDelegate: state,
+                            setupDelegate: state
+                        )
+                    }
                 } else if let pumpEntry = state.setupPumpEntry {
                     PumpConfig.PumpSetupView(
                         pumpEntry: pumpEntry,

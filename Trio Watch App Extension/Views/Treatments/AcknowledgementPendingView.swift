@@ -23,6 +23,22 @@ struct AcknowledgementPendingView: View {
         }
     }
 
+    /// After this long without an answer the screen offers a way out: the request goes on, its answer still comes.
+    private static let closeAfter: TimeInterval = 15
+
+    @State private var showsClose = false
+
+    /// Nothing to show: no answer pending, no banner, no meal-and-bolus step, no question about failed safety checks.
+    private var isIdle: Bool {
+        !state.isMealBolusCombo && !state.showAcknowledgmentBanner && !state.showCommsAnimation
+            && state.pendingBolusOverride == nil
+    }
+
+    private func returnToRoot() {
+        guard !navigationPath.isEmpty else { return }
+        navigationPath.removeLast(navigationPath.count)
+    }
+
     var body: some View {
         Group {
             if let pendingBolusOverride = state.pendingBolusOverride {
@@ -44,6 +60,13 @@ struct AcknowledgementPendingView: View {
                         ProgressView()
                         Text("Processing…")
                     }
+                    if showsClose {
+                        Button(String(localized: "Close", comment: "Leave the screen waiting for a bolus or carbs answer")) {
+                            returnToRoot()
+                        }
+                        .buttonStyle(.bordered)
+                        .padding(.top, 8)
+                    }
                 }
                 .padding()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -59,7 +82,25 @@ struct AcknowledgementPendingView: View {
             // is being asked to confirm the bolus
             if !newValue, state.pendingBolusOverride == nil {
                 // Navigate back to the root when acknowledgment banner disappears
-                navigationPath.removeLast(navigationPath.count)
+                returnToRoot()
+            }
+        }
+        // By what is shown, not only by changes: a change seen in the background is missed. The answer can come and
+        // go while the wrist is down (26 October, second tester: "Bolus started." at 16:39:27, the app in the
+        // background at 16:39:29, the banner gone the same second), and back in front the screen stayed an empty
+        // blue with no way out. "Processing" is set before this screen opens, so its 5-second timeout never ran,
+        // and an untethered bolus waits for the pod without a limit. Paused while the app is suspended, this goes on
+        // when it's back in front.
+        .task {
+            let opened = Date()
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 1_000_000_000)
+                let waited = Date().timeIntervalSince(opened)
+                if isIdle, waited >= 1.5 {
+                    returnToRoot()
+                    return
+                }
+                if waited >= Self.closeAfter, !state.showAcknowledgmentBanner { showsClose = true }
             }
         }
         .onDisappear {
