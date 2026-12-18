@@ -7,6 +7,10 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		1BAC2340E502F20F26833F28 /* SummaryExportTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 08FE9FF3B50779287950216B /* SummaryExportTests.swift */; };
+		6F16A735F4E8E1B013868477 /* DailyGlucoseProfilesTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 007D896734C134CE0B87BA4D /* DailyGlucoseProfilesTests.swift */; };
+		CBB67B6433875A0EF18BDBBA /* SummaryPDFContent.swift in Sources */ = {isa = PBXBuildFile; fileRef = F89DE0BE195DF050C3C8C99F /* SummaryPDFContent.swift */; };
+		8E29D3B0049E8E3CAEED554C /* DailyGlucoseProfilesPDFChart.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0827C5CECC2A9B8F4417862D /* DailyGlucoseProfilesPDFChart.swift */; };
 		856424DE5A599FC92B94A740 /* InMemoryGlucoseValue.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0F1A2B3C4D5E6F70819202 /* InMemoryGlucoseValue.swift */; };
 		8E5C99F89E040FD45D7B3934 /* UnscentedKalmanFilter.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0F1A2B3C4D5E6F70819204 /* UnscentedKalmanFilter.swift */; };
 		8FECB950640942796269CA5F /* GlucoseBucketing.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC0F1A2B3C4D5E6F70819205 /* GlucoseBucketing.swift */; };
@@ -2036,6 +2040,8 @@
 		B015AFF42E600000000D7351 /* AdjustmentManagerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AdjustmentManagerTests.swift; sourceTree = "<group>"; };
 		B3919BBB515547118D684CA2 /* SettingsSearchTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SettingsSearchTests.swift; sourceTree = "<group>"; };
 		B3919BBB515547118D684CF2 /* AlgorithmSuggestedBolusTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AlgorithmSuggestedBolusTests.swift; sourceTree = "<group>"; };
+		08FE9FF3B50779287950216B /* SummaryExportTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = SummaryExportTests.swift; sourceTree = "<group>"; };
+		007D896734C134CE0B87BA4D /* DailyGlucoseProfilesTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DailyGlucoseProfilesTests.swift; sourceTree = "<group>"; };
 		B3919BBB515547118D684CE2 /* DosingModeClampTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DosingModeClampTests.swift; sourceTree = "<group>"; };
 		B3919BBB515547118D684CD2 /* LoopIndicatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LoopIndicatorTests.swift; sourceTree = "<group>"; };
 		B3919BBB515547118D684CC2 /* MaxIOBSuggestionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MaxIOBSuggestionTests.swift; sourceTree = "<group>"; };
@@ -2260,6 +2266,8 @@
 		BD249D9E2D42FD0200412DEB /* StackedChartSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = StackedChartSetup.swift; sourceTree = "<group>"; };
 		F1718DA686EA4E8F87B0A729 /* ExportSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExportSetup.swift; sourceTree = "<group>"; };
 		CDC22EFD3F0E4C368F84B116 /* PDFReportContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PDFReportContent.swift; sourceTree = "<group>"; };
+		F89DE0BE195DF050C3C8C99F /* SummaryPDFContent.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SummaryPDFContent.swift; sourceTree = "<group>"; };
+		0827C5CECC2A9B8F4417862D /* DailyGlucoseProfilesPDFChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DailyGlucoseProfilesPDFChart.swift; sourceTree = "<group>"; };
 		C40E9F8C6CEB4A308060A821 /* ReportPresetSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReportPresetSetup.swift; sourceTree = "<group>"; };
 		BD249DA02D42FD1000412DEB /* TDDSetup.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TDDSetup.swift; sourceTree = "<group>"; };
 		BD249DA62D42FE3800412DEB /* Calendar+GlucoseStatsChart.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = "Calendar+GlucoseStatsChart.swift"; sourceTree = "<group>"; };
@@ -4101,6 +4109,8 @@
 				3B5CD2C72D4AECD500CE213C /* OpenAPSSwiftTests */,
 				B3919BBB515547118D684CA2 /* SettingsSearchTests.swift */,
 				B3919BBB515547118D684CF2 /* AlgorithmSuggestedBolusTests.swift */,
+				08FE9FF3B50779287950216B /* SummaryExportTests.swift */,
+				007D896734C134CE0B87BA4D /* DailyGlucoseProfilesTests.swift */,
 				B3919BBB515547118D684CE2 /* DosingModeClampTests.swift */,
 				D5E1A7C30000000000000001 /* DeterminationEnactmentTests.swift */,
 				B3919BBB515547118D684CD2 /* LoopIndicatorTests.swift */,
@@ -4587,6 +4597,8 @@
 				227961C75B8B4E9793CB4BFA /* InsulinTDDPDFChart.swift */,
 				610AA4C16F7145C0B6FC0147 /* InsulinBolusPDFChart.swift */,
 				CDC22EFD3F0E4C368F84B116 /* PDFReportContent.swift */,
+				F89DE0BE195DF050C3C8C99F /* SummaryPDFContent.swift */,
+				0827C5CECC2A9B8F4417862D /* DailyGlucoseProfilesPDFChart.swift */,
 				29D88CA823E44925B05569EE /* MealsPDFChart.swift */,
 			);
 			path = Charts;
@@ -7052,6 +7064,8 @@
 				6304CC3280554DC28A2B8C59 /* ExportSetup.swift in Sources */,
 				9EF830BA68774C318E48DEE7 /* ReportChartType.swift in Sources */,
 				68C740CD1E234F7D86D9698B /* PDFReportContent.swift in Sources */,
+				CBB67B6433875A0EF18BDBBA /* SummaryPDFContent.swift in Sources */,
+				8E29D3B0049E8E3CAEED554C /* DailyGlucoseProfilesPDFChart.swift in Sources */,
 				70626159394D4A2EAE7534FE /* ReportPresetSetup.swift in Sources */,
 				E592A37A2CEEC038009A472C /* ContactImageProvider.swift in Sources */,
 				DD30786A2D42F94000DE0490 /* GarminDevice.swift in Sources */,
@@ -7388,6 +7402,8 @@
 				41740E936552456AAC0EDAC3 /* SettingsSearchTests.swift in Sources */,
 				B015AFF52E600000000D7351 /* AdjustmentManagerTests.swift in Sources */,
 				41740E936552456AAC0EDFC3 /* AlgorithmSuggestedBolusTests.swift in Sources */,
+				1BAC2340E502F20F26833F28 /* SummaryExportTests.swift in Sources */,
+				6F16A735F4E8E1B013868477 /* DailyGlucoseProfilesTests.swift in Sources */,
 				41740E936552456AAC0EDEC3 /* DosingModeClampTests.swift in Sources */,
 				D5E1A7C30000000000000002 /* DeterminationEnactmentTests.swift in Sources */,
 				41740E936552456AAC0EDDC3 /* LoopIndicatorTests.swift in Sources */,
