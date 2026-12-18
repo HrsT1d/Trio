@@ -75,6 +75,16 @@ extension Treatments {
         var orefNewCarbsInsulin: Decimal = 0
         var orefInsulinCalculated: Decimal = 0
         var usedOrefPrediction = false
+        /// The setting "Calculate From oref's Prediction"; with it on, the screen says which way the recommendation came.
+        var orefPredictionEnabled = false
+
+        /// Where the recommendation came from, for the bolus screen and the details' recommended card: with the setting
+        /// on, or whenever oref's number is shown for comparison. Nil for an ordinary calculator.
+        var recommendationSource: String? {
+            if usedOrefPrediction { return String(localized: "From oref's prediction") }
+            if orefPredictionEnabled { return String(localized: "From the calculator (no oref prediction)") }
+            return orefWholeCalc == nil ? nil : String(localized: "From the calculator")
+        }
         var insulinCalculated: Decimal = 0
         var fraction: Decimal = 0
         var basal: Decimal = 0
@@ -415,6 +425,7 @@ extension Treatments {
             sweetMeals = settings.settings.sweetMeals
             sweetMealFactor = settings.settings.sweetMealFactor
             mealTimeReminderEnabled = settings.settings.mealTimeReminderEnabled
+            orefPredictionEnabled = settings.settings.bolusFromOrefPrediction
             mealTimeReminderMinutes = 0
 
             mealTimeReminderPresets = TrioSettings.normalizedMealTimeReminderPresets(settings.settings.mealTimeReminderPresets)
@@ -862,8 +873,8 @@ extension Treatments {
                     }
                     // store external dose to pump history
                     await pumpHistoryStorage.storeExternalInsulinEvent(amount: amount, timestamp: date)
-                    info(.bolus, "External insulin of \(amount) U logged")
                     logged = true
+                    info(.bolus, "External insulin of \(amount) U logged")
                     // perform determine basal sync
                     try await apsManager.determineBasalSync()
                 }
@@ -914,8 +925,14 @@ extension Treatments {
                     note: noteWithMealTimeReminder(reminderArmed: reminderArmed),
                     enteredBy: CarbsEntry.local,
                     isFPU: false,
-                    fpuID: fat > 0 || protein > 0 ? UUID().uuidString : nil
+                    fpuID: fat > 0 || protein > 0 ? UUID().uuidString : nil,
+                    isSuperBolus: useSuperBolus,
+                    isReducedBolus: useFattyMealCorrectionFactor
                 )]
+                debug(
+                    .bolus,
+                    "saveMeal: carbs=\(carbs) fat=\(fat) protein=\(protein) superBolus=\(useSuperBolus) reducedBolus=\(useFattyMealCorrectionFactor) insulin=\(amount)"
+                )
                 try await carbsStorage.storeCarbs(carbsToStore, areFetchedFromRemote: false)
                 info(.treatments, "Meal saved: carbs \(carbs) g, fat \(fat) g, protein \(protein) g")
 

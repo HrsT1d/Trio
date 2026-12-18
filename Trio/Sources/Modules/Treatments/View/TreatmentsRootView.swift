@@ -515,6 +515,12 @@ extension Treatments {
                                 .buttonStyle(PlainButtonStyle())
                                 .accessibilityLabel(Text("About the recommendation"))
                         }
+                        // which calculation the amount comes from, only with oref's prediction in play
+                        if state.orefPredictionEnabled, let source = state.recommendationSource {
+                            Text(source)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
                     }
                     Spacer()
                     Button {
