@@ -37,7 +37,7 @@ let algorithmModels = [
     "TempBasal",
     "TempTarget",
     "TrioCustomOrefVariables"
-].map { "Models/\($0).swift" }
+].map { "Sources/Models/\($0).swift" }
 
 let algorithmHelpers = [
     "ConvenienceExtensions",
@@ -48,7 +48,7 @@ let algorithmHelpers = [
     "String+Extensions",
     "TherapySettingsUtil",
     "TimeInterval+Convenience"
-].map { "Helpers/\($0).swift" }
+].map { "Sources/Helpers/\($0).swift" }
 
 let package = Package(
     name: "TrioAlgorithm",
@@ -60,16 +60,29 @@ let package = Package(
     targets: [
         .target(
             name: "Trio",
-            path: "Sources",
-            // The algorithm looks up strings in the main bundle; the string
-            // catalog's duplicate keys would fail SwiftPM's symbol generation.
-            exclude: ["Localizations"],
+            // the package root, so the UKF files under GlucoseSmoothingCore can be listed too; `Sources` and
+            // `GlucoseSmoothingCore` are symlinks back to Trio/Sources and GlucoseSmoothing/Sources/GlucoseSmoothingCore
+            path: ".",
+            exclude: ["OpenAPSSwiftTests", "Package.swift", "Sources/Localizations"],
+            // OrefPipeline and the files after it are also compiled into the untethered watch
             sources: [
-                "APS/OpenAPSSwift",
-                "APS/Extensions/DecimalExtensions.swift",
-                // The algorithm files use the app's `debug`/`warning` helpers, which the
-                // package gets from this shim instead of the (AppKit-dependent) Logger target
-                "APS/OpenAPSSwift/AlgorithmLoggingShim.swift"
+                "Sources/APS/OpenAPSSwift",
+                "Sources/APS/Extensions/DecimalExtensions.swift",
+                "Sources/APS/OpenAPS/OrefPipeline.swift",
+                "Sources/Helpers/TempTargetCalculations.swift",
+                "Sources/Models/DosingMode.swift",
+                "Sources/Models/Preferences+DosingMode.swift",
+                "Sources/Models/Untethered",
+                "Sources/Models/WatchMessageKeys.swift",
+                "Sources/Services/BolusCalculator/BolusCalculator.swift",
+                "Sources/APS/GlucoseSmoothing.swift",
+                // c335: the UKF that GlucoseSmoothing.swift uses; the app target compiles the same files (module
+                // GlucoseSmoothingCore, no import), so the package does too
+                "GlucoseSmoothingCore/GlucoseBucketing.swift",
+                "GlucoseSmoothingCore/InMemoryGlucoseValue.swift",
+                "GlucoseSmoothingCore/UnscentedKalmanFilter.swift",
+                "Sources/APS/Storage/TDDCalculator.swift",
+                "Sources/APS/Storage/ScheduledBasalInference.swift"
             ] + algorithmModels + algorithmHelpers,
             swiftSettings: [.define("TRIO_ALGORITHM_PACKAGE")]
         ),

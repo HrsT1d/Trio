@@ -125,34 +125,41 @@ extension Treatments {
 
         private var reminderMinutesBinding: Binding<Int> {
             Binding(
-                get: { min(max(Int(state.mealTimeReminderMinutes), 0), 60) },
+                get: { min(max(Int(state.mealTimeReminderMinutes), 1), 60) },
                 set: { state.mealTimeReminderMinutes = Decimal($0) }
             )
         }
 
-        /// Checking the box arms the reminder at the first preset; unchecking it is the "off"
-        /// state (minutes = 0), which all the downstream scheduling logic keys off.
-        private var remindMeToEatBinding: Binding<Bool> {
+        /// The switch is the reminder: on arms it with the first preset (the wheel or a preset changes it), off clears it.
+        private var reminderIsOn: Binding<Bool> {
             Binding(
                 get: { state.mealTimeReminderMinutes > 0 },
                 set: { isOn in
-                    if isOn, state.mealTimeReminderMinutes <= 0 {
-                        state.mealTimeReminderMinutes = state.mealTimeReminderPresets.first ?? 15
-                    } else if !isOn {
-                        state.mealTimeReminderMinutes = 0
+                    withAnimation(.easeInOut(duration: 0.25)) {
+                        state.mealTimeReminderMinutes = isOn ? (state.mealTimeReminderPresets.first ?? 15) : 0
                     }
                 }
             )
         }
 
-        /// "Remind Me to Eat" row: a checkbox that reveals preset buttons (the values configured
-        /// in settings) on the left and a minutes wheel for fine control on the right.
-        /// The checkbox starts unchecked every time the calculator opens.
+        private var reminderValueString: String {
+            let minutes = Int(state.mealTimeReminderMinutes)
+            guard minutes > 0 else { return String(localized: "Off", comment: "Meal-time reminder disabled") }
+            return "\(minutes) " + String(localized: "min", comment: "Units for meal-time reminder lead time")
+        }
+
+        /// "Remind Me to Eat": a switch, off every time the calculator opens. Switched on, the two presets from
+        /// settings and a minutes wheel for fine control unfold below it; switched off, they fold away again.
         @ViewBuilder private func mealTimeReminderRow() -> some View {
-            HStack {
-                Text("Remind Me to Eat")
-                Spacer()
-                Toggle("", isOn: remindMeToEatBinding).toggleStyle(CheckboxToggleStyle())
+            Toggle(isOn: reminderIsOn) {
+                HStack {
+                    Text("Remind Me to Eat")
+                    Spacer()
+                    if state.mealTimeReminderMinutes > 0 {
+                        Text(reminderValueString)
+                            .foregroundColor(.secondary)
+                    }
+                }
             }
             .onChange(of: state.mealTimeReminderMinutes) {
                 // Ask for the alarm permission only when the user actually arms a reminder.
@@ -167,8 +174,7 @@ extension Treatments {
                         ForEach(state.mealTimeReminderPresets, id: \.self) { preset in
                             reminderPresetPill(
                                 minutes: Int(preset),
-                                label: "\(Int(preset)) " +
-                                    String(localized: "min", comment: "Units for meal-time reminder lead time")
+                                label: "\(Int(preset)) " + String(localized: "min", comment: "Units for meal-time reminder lead time")
                             )
                         }
                     }
@@ -186,6 +192,7 @@ extension Treatments {
                     .frame(maxWidth: .infinity)
                     .clipped()
                 }
+                .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
 
@@ -604,6 +611,23 @@ extension Treatments {
             } message: {
                 Text("\(state.determinationFailureMessage)")
             }
+            .alert(state.watchAnswerTitle, isPresented: $state.showWatchAnswerAlert) {
+                Button("OK", role: .cancel) {
+                    state.hideModal()
+                }
+            } message: {
+                Text(state.watchAnswerMessage)
+            }
+            .alert("Apple Watch Out of Touch", isPresented: $state.showWatchContactWarning) {
+                Button("Send Anyway") {
+                    state.answerWatchContactWarning(send: true)
+                }
+                Button("Cancel", role: .cancel) {
+                    state.answerWatchContactWarning(send: false)
+                }
+            } message: {
+                Text(state.watchContactWarningMessage)
+            }
         }
 
         var progressText: ProgressText {
@@ -630,8 +654,14 @@ extension Treatments {
                 return (false, "", .primary)
             }
 
+            // after a take-back, while the records the watch still owes may hold insulin the iPhone doesn't count
+            // (c217, c227): the loop gives no SMB then; a bolus by hand goes, with this said (Ponytail review)
             let warningMessage = isGlucoseVeryLow ? String(localized: "Glucose is very low.") :
                 isForecastVeryLow ? String(localized: "Glucose forecast is very low.") :
+                UntetheredGate.watchRecordsMissing ?
+                String(localized: "The watch's last records aren't in yet: insulin on board may be too low.") :
+                state.watchWithPump != nil ?
+                String(localized: "Watch mode: this bolus goes to the Apple Watch, which checks it with its own insulin on board. The recommendation here may lag the watch's.") :
                 ""
 
             let warningColor: Color = isGlucoseVeryLow ? .red : colorScheme == .dark ? .orange : .accentColor
@@ -793,7 +823,8 @@ extension Treatments {
             let hasInsulin = state.amount > 0
             let hasCarbs = state.carbs > 0
             let hasFatOrProtein = state.fat > 0 || state.protein > 0
-            let bolusString = state.externalInsulin ? String(localized: "External Insulin") : String(localized: "Enact Bolus")
+            let bolusString = state.externalInsulin ? String(localized: "External Insulin") :
+                state.watchWithPump != nil ? String(localized: "Send Bolus to Watch") : String(localized: "Enact Bolus")
 
             // Note: when a pump bolus is in progress, the row is rendered by `bolusInProgressView`
             // (Home-style card), so this label's in-progress branch is intentionally absent.

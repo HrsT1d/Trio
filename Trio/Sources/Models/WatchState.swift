@@ -32,6 +32,11 @@ struct WatchState: Hashable, Equatable, Sendable, Encodable, Decodable {
     var confirmBolusFaster: Bool = false
     var watchUsageMode: WatchUsageMode = .companion
 
+    // Bolus calculator options the watch offers too (Settings › Bolus Calculator)
+    var reducedBolusOption: Bool = false
+    var superBolusOption: Bool = false
+    var mealTimeReminderEnabled: Bool = false
+    var mealTimeReminderPresets: [Decimal] = []
     var complicationCornerValue: WatchComplicationValue = WatchComplicationDefaults.cornerValue
     var complicationSecondaryValue: WatchComplicationValue = WatchComplicationDefaults.secondaryValue
     var complicationStaleMinutes: Int = WatchComplicationDefaults.staleMinutes
@@ -97,6 +102,10 @@ struct WatchState: Hashable, Equatable, Sendable, Encodable, Decodable {
             lhs.maxProtein == rhs.maxProtein &&
             lhs.bolusIncrement == rhs.bolusIncrement &&
             lhs.confirmBolusFaster == rhs.confirmBolusFaster &&
+            lhs.reducedBolusOption == rhs.reducedBolusOption &&
+            lhs.superBolusOption == rhs.superBolusOption &&
+            lhs.mealTimeReminderEnabled == rhs.mealTimeReminderEnabled &&
+            lhs.mealTimeReminderPresets == rhs.mealTimeReminderPresets &&
             lhs.complicationCornerValue == rhs.complicationCornerValue &&
             lhs.complicationSecondaryValue == rhs.complicationSecondaryValue &&
             lhs.complicationStaleMinutes == rhs.complicationStaleMinutes &&
@@ -138,6 +147,10 @@ struct WatchState: Hashable, Equatable, Sendable, Encodable, Decodable {
         hasher.combine(maxProtein)
         hasher.combine(bolusIncrement)
         hasher.combine(confirmBolusFaster)
+        hasher.combine(reducedBolusOption)
+        hasher.combine(superBolusOption)
+        hasher.combine(mealTimeReminderEnabled)
+        hasher.combine(mealTimeReminderPresets)
         hasher.combine(watchUsageMode)
         hasher.combine(complicationCornerValue)
         hasher.combine(complicationSecondaryValue)
