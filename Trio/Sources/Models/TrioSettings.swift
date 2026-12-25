@@ -89,6 +89,9 @@ struct TrioSettings: JSON, Equatable, Encodable {
     var watchUsageMode: WatchUsageMode = .companion
     /// The watch’s own urgent low alarm sounds through Silent Mode.
     var useCriticalAlertsWatch: Bool = false
+    /// kk-boost: a bolus once a new pod runs (`PodChangeBolus`), of `podChangeBolusUnits`.
+    var podChangeBolusEnabled: Bool = false
+    var podChangeBolusUnits: Decimal = 0.3
     var uploadWatchReadingsToNightscout: Bool = false
     /// The watch's battery in the Nightscout device status; off, as followers may see Nightscout.
     var watchBatteryToNightscout: Bool = false
@@ -423,6 +426,14 @@ extension TrioSettings: Decodable {
 
         if let useCriticalAlertsWatch = try? container.decode(Bool.self, forKey: .useCriticalAlertsWatch) {
             settings.useCriticalAlertsWatch = useCriticalAlertsWatch
+        }
+
+        if let value = try? container.decode(Bool.self, forKey: .podChangeBolusEnabled) {
+            settings.podChangeBolusEnabled = value
+        }
+
+        if let value = try? container.decode(Decimal.self, forKey: .podChangeBolusUnits) {
+            settings.podChangeBolusUnits = min(max(value, 0.1), 0.5)
         }
 
         if let value = try? container.decode(Bool.self, forKey: .uploadWatchReadingsToNightscout) {
