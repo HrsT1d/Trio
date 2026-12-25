@@ -63,21 +63,110 @@ import Testing
         }
     }
 
+    @Test("A batch arriving after a newer one is still stored; the ack waits for the gap") func lateBatch() async throws {
+        let fixture = try Fixture()
+        _ = await fixture.ingest.ingest(try fixture.stage(Self.entries(1 ... 10)))
+        // 24 December: the newest lines arrived while an earlier, stuck batch was still on its way
+        let newer = try fixture.stage(Self.entries(51 ... 80))
+        let older = try fixture.stage(Self.entries(11 ... 50))
+        let firstAck = await fixture.ingest.ingest(newer)
+        let secondAck = await fixture.ingest.ingest(older)
+
+        let messages = Set(fixture.sink.snapshot().map(\.message))
+        #expect(messages == Set((1 ... 80).map { "entry \($0)" }))
+        #expect(firstAck == 10)
+        #expect(secondAck == 80)
+    }
+
+    @Test("A resent batch over stored entries above a gap stores nothing twice") func resendAboveGap() async throws {
+        let fixture = try Fixture()
+        _ = await fixture.ingest.ingest(try fixture.stage(Self.entries(1 ... 10)))
+        _ = await fixture.ingest.ingest(try fixture.stage(Self.entries(21 ... 30)))
+        let ack = await fixture.ingest.ingest(try fixture.stage(Self.entries(11 ... 30)))
+
+        let messages = fixture.sink.snapshot().map(\.message)
+        #expect(messages.count == 30)
+        #expect(Set(messages).count == 30)
+        #expect(ack == 30)
+    }
+
+    @Test("A resend sent after the ack gives up what the watch no longer has") func resendGivesUpPruned() async throws {
+        let fixture = try Fixture()
+        _ = await fixture.ingest.ingest(try fixture.stage(Self.entries(1 ... 10)))
+        var newer = try fixture.stage(Self.entries(21 ... 30))
+        newer.sentAfter = 20
+        #expect(await fixture.ingest.ingest(newer) == 10)
+        // the watch resends from its ack, 10; 11...15 are gone from its ring
+        var resend = try fixture.stage(Self.entries(16 ... 30))
+        resend.sentAfter = 10
+        #expect(await fixture.ingest.ingest(resend) == 30)
+    }
+
+    @Test("A late original batch, sent after a higher seq, gives nothing up") func lateOriginalKeepsGap() async throws {
+        let fixture = try Fixture()
+        _ = await fixture.ingest.ingest(try fixture.stage(Self.entries(1 ... 10)))
+        var newer = try fixture.stage(Self.entries(31 ... 40))
+        newer.sentAfter = 30
+        #expect(await fixture.ingest.ingest(newer) == 10)
+        var middle = try fixture.stage(Self.entries(21 ... 30))
+        middle.sentAfter = 20
+        #expect(await fixture.ingest.ingest(middle) == 10)
+    }
+
+    @Test("A cut-off resend gives nothing up: the watch still has the rest") func cutOffResendKeepsGap() async throws {
+        let fixture = try Fixture()
+        _ = await fixture.ingest.ingest(try fixture.stage(Self.entries(1 ... 10)))
+        let staged = try fixture.stage(Self.entries(16 ... 30))
+        // the file claims 16...40, only 16...30 arrived
+        let cut = WatchLogIngest.Batch(file: staged.file, installID: staged.installID, firstSeq: 16, lastSeq: 40, sentAfter: 10)
+        #expect(await fixture.ingest.ingest(cut) == 10)
+    }
+
+    @Test("A first batch on a new phone starts the run where the watch is") func newPhone() async throws {
+        let fixture = try Fixture()
+        let ack = await fixture.ingest.ingest(try fixture.stage(Self.entries(500 ... 520)))
+        #expect(ack == 520)
+    }
+
+    @Test("Runs and merging") func ranges() {
+        #expect(WatchLogIngest.ranges(of: [3, 4, 5, 9]) == [3 ... 5, 9 ... 9])
+        #expect(WatchLogIngest.merged([9 ... 12, 1 ... 4, 5 ... 6]) == [1 ... 6, 9 ... 12])
+        #expect(WatchLogIngest.contains([1 ... 6, 9 ... 12], 10))
+        #expect(!WatchLogIngest.contains([1 ... 6, 9 ... 12], 7))
+    }
+
     @Test("Overlapping batches arriving together are stored once") func overlappingBatches() async throws {
         let fixture = try Fixture()
         let batches = try [Self.entries(1 ... 40), Self.entries(1 ... 60), Self.entries(21 ... 80)].map { try fixture.stage($0) }
 
-        let acks = await withTaskGroup(of: UInt64.self) { group in
-            for batch in batches {
-                group.addTask { await fixture.ingest.ingest(batch) }
-            }
-            return await group.reduce(into: []) { $0.append($1) }
+        // All queued before the first one is awaited
+        let stores = batches.map { fixture.ingest.enqueue($0) }
+        var acks: [UInt64] = []
+        for store in stores {
+            acks.append(await store.value)
         }
 
         let messages = fixture.sink.snapshot().map(\.message)
-        #expect(messages.count == 80)
-        #expect(Set(messages).count == 80)
-        #expect(acks.max() == 80)
+        #expect(messages == (1 ... 80).map { "entry \($0)" })
+        #expect(acks == [40, 60, 80])
+    }
+
+    @Test("Files received back to back are stored in the order they arrive") func receivesInOrder() async throws {
+        let fixture = try Fixture()
+        let files = try (0 ..< 50).map { index in
+            let first = UInt64(index * 2 + 1)
+            return try fixture.received(Self.entries(first ... first + 1))
+        }
+        let last = try fixture.stage(Self.entries(101 ... 102))
+
+        for (url, metadata) in files {
+            fixture.ingest.receive(url, metadata: metadata)
+        }
+        // Stored after everything received before it
+        let ack = await fixture.ingest.ingest(last)
+
+        #expect(ack == 102)
+        #expect(fixture.sink.snapshot().map(\.message) == (1 ... 102).map { "entry \($0)" })
     }
 
     @Test("Entries survive a JSON lines round trip with millisecond dates") func codecRoundTrip() {
