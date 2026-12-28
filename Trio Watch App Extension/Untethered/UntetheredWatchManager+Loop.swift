@@ -225,6 +225,11 @@ extension UntetheredWatchManager {
                     let rate = determination.rate.map { "\($0) U/h" } ?? "-"
                     let smb = determination.units.map { "\($0) U" } ?? "-"
                     let battery = Self.batteryText
+                    // c388: the watch's battery to the iPhone with each loop, for the iPhone's Nightscout status (when
+                    // it changed, or every 30 minutes). On 26 December (fourth tester) the watch was charging from
+                    // 9:20 PM and LoopFollow still showed its 30 % without ⚡ at 9:45: in watch mode the report went
+                    // only with the watch's own sensor readings
+                    WatchBatteryReport.sendIfChanged()
                     Task {
                         await WatchLogger.shared.log(
                             "⌚️ Untethered loop: BG \(determination.bg ?? 0), temp \(rate), SMB \(smb), battery \(battery)",
@@ -319,6 +324,12 @@ extension UntetheredWatchManager {
             nightscoutRetry?.cancel()
             nightscoutRetry = nil
         }
+        // c387: failing for a while: only every 15 minutes, a bolus's own upload as any other
+        let backingOff = nightscoutFailingSince.map { Date().timeIntervalSince($0) >= Self.nightscoutBackoffAfter } ?? false
+        if backingOff, let tried = nightscoutTriedAt, Date().timeIntervalSince(tried) < Self.nightscoutBackoffInterval {
+            return
+        }
+        nightscoutTriedAt = Date()
         nightscoutUploadCount += 1
         let upload = nightscoutUploadCount
         let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
@@ -392,7 +403,9 @@ extension UntetheredWatchManager {
         var retryNote = ""
         if let failure = outcome.failure, failure != "not set up" {
             if nightscoutFailingSince == nil { nightscoutFailingSince = now }
-            if !isRetry {
+            if backingOff {
+                retryNote = ", next try in 15 min"
+            } else if !isRetry {
                 retryNote = ", again in 60 s"
                 nightscoutRetry = Task { @MainActor [weak self] in
                     try? await Task.sleep(nanoseconds: 60 * 1_000_000_000)
@@ -2897,6 +2910,10 @@ extension UntetheredWatchManager: CGMManagerDelegate {
     static let prefetchAfterReadingWithin: TimeInterval = 11 * 60
     /// The newest reading the watch read from the sensor itself in this session, or the session's start.
     var ownReadingAt: Date? { UserDefaults.standard.object(forKey: Self.ownReadingAtKey) as? Date }
+    /// c384: the newest reading the watch read itself in watch mode, never a session's start or end: `ownReadingAt`
+    /// starts at those for the warning's count, and a start's sensor check took it for a reading.
+    static let realOwnReadingAtKey = "untethered.realOwnReadingAt"
+    var realOwnReadingAt: Date? { UserDefaults.standard.object(forKey: Self.realOwnReadingAtKey) as? Date }
     /// No reading of its own for this long while looping on the phone's: the watch's sensor link is broken, and
     /// without the phone there would be no readings at all.
     static let ownReadingWarnAfter: TimeInterval = 20 * 60
@@ -2905,6 +2922,7 @@ extension UntetheredWatchManager: CGMManagerDelegate {
     /// A reading from the sensor itself, also one a phone reading already stands for: the watch's link works.
     private func noteOwnReading(_ date: Date) {
         if date > (ownReadingAt ?? .distantPast) { UserDefaults.standard.set(date, forKey: Self.ownReadingAtKey) }
+        if date > (realOwnReadingAt ?? .distantPast) { UserDefaults.standard.set(date, forKey: Self.realOwnReadingAtKey) }
         guard readingsFromPhoneSince != nil else { return }
         readingsFromPhoneSince = nil
         Self.lastAlarm["ownSensor"] = nil
@@ -3124,12 +3142,18 @@ extension UntetheredWatchManager {
         // looping on the phone's readings hides a broken link of the watch's own: said after 20 minutes
         if readingsFromPhoneSince != nil, let own = ownReadingAt, now.timeIntervalSince(own) > Self.ownReadingWarnAfter {
             let minutes = Int(now.timeIntervalSince(own) / 60)
+            // c384: the reason, when it's the sensor refusing the watch: moving closer or reopening Trio doesn't help
+            let refused = data.lastError == Self.sensorRefusalMessage || Self.onMain { WatchCGMHost.shared.isPairingBroken }
             alarm(
                 "ownSensor",
                 title: String(localized: "Watch Not Reading the Sensor"),
-                body: String(
-                    localized: "The watch has had no sensor reading of its own for \(minutes) minutes and loops on the iPhone's. Without the iPhone it would have none: keep the watch near the sensor, or open Trio on the watch to reconnect."
-                ),
+                body: refused
+                    ? String(
+                        localized: "The watch has had no sensor reading of its own for \(minutes) minutes and loops on the iPhone's: the sensor refuses the watch's pairing. On the watch, forget the DXCM device in Settings › Bluetooth, then pair again in Trio."
+                    )
+                    : String(
+                        localized: "The watch has had no sensor reading of its own for \(minutes) minutes and loops on the iPhone's. Without the iPhone it would have none: keep the watch near the sensor, or open Trio on the watch to reconnect."
+                    ),
                 every: 30 * 60
             )
         }

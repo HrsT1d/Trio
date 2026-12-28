@@ -438,6 +438,10 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
             missing.append(String(localized: "the iPhone doesn't read a G7 directly, so the watch has no sensor to read"))
         } else if !report.readerOn {
             missing.append(String(localized: "the watch's G7 reader is off: turn it on on the sensor page of Trio on the watch"))
+        } else if report.sensorRefuses, report.sensorName.suffix(2) == (g7?.state.sensorID ?? "").suffix(2) {
+            missing.append(
+                String(localized: "the sensor refuses the watch's pairing: on the watch, forget the DXCM device in Settings › Bluetooth, then pair again in Trio")
+            )
         } else if !report.sensorReady || report.sensorName.suffix(2) != (g7?.state.sensorID ?? "").suffix(2) {
             missing.append(
                 String(localized: "the watch isn't paired with this sensor yet: open Trio on the watch near the sensor until the first reading")
@@ -501,6 +505,12 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
               let sensor = g7.state.sensorID
         else { return nil }
         guard !report.sensorReady || report.sensorName.suffix(2) != sensor.suffix(2) else { return nil }
+        // c384: found, but refusing the watch: not "paired yet"
+        if report.sensorRefuses, report.sensorName.suffix(2) == sensor.suffix(2) {
+            return String(
+                localized: "The sensor refuses the watch's Bluetooth pairing. On the watch, forget the DXCM device in Settings › Bluetooth, then pair again in Trio on the watch and wait for its first reading, then start."
+            )
+        }
         return String(
             localized: "The watch isn't paired with this sensor yet. Open the sensor page in Trio on the watch near the sensor and wait for its first reading, then start."
         )
@@ -1935,6 +1945,8 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
     /// `late`. Main queue only.
     private var remoteTreatmentWaits: [UUID: CheckedContinuation<RemoteTreatmentAnswer, Never>] = [:]
     private var remoteTreatmentLate: [UUID: (RemoteTreatmentAnswer) -> Void] = [:]
+    /// c385: commands from the iPhone's own screens still waiting for the watch's real answer
+    private var phoneScreenCommands: Set<UUID> = []
     /// c341: commands whose answer was already handled. The watch sends each answer on two routes (message and
     /// queue), so a second copy is expected and only noted as such.
     private var remoteTreatmentAnswered: Set<UUID> = []
@@ -1975,6 +1987,7 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
         let epoch = state.session.epoch
         info(.remote, "Untethered: passing a remote command to the watch: \(summary)")
         remoteTreatmentLate[id] = late
+        if fromPhoneScreen { phoneScreenCommands.insert(id) }
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: UInt64(Self.remoteTreatmentWait * 1_000_000_000))
             self.answerRemoteTreatment(id, .noAnswer)
@@ -1983,6 +1996,7 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
             self.remoteTreatmentLate[id] = nil
             self.remoteTreatmentAnswered.remove(id)
             self.phoneCommandsQueuedOnly.remove(id)
+            self.phoneScreenCommands.remove(id)
         }
         return await withCheckedContinuation { continuation in
             remoteTreatmentWaits[id] = continuation
@@ -2149,6 +2163,15 @@ final class UntetheredPhoneManager: ObservableObject, Injectable {
     }
 
     @MainActor private func answerRemoteTreatment(_ id: UUID, _ answer: RemoteTreatmentAnswer) {
+        // c385: an empty answer is the watch's word that another copy of the command came first. For a command from
+        // the iPhone's own screens that copy answers this iPhone too, so the real answer is still to come: an empty
+        // one ends nothing. On 27 December (fourth tester, 9:14) it came first and was shown as "Done on the Apple
+        // Watch: bolus 2.7 U, carbs 50 g", and the watch's refusal (max IOB, carbs logged) after it was dropped.
+        if case .delivered("") = answer, phoneScreenCommands.contains(id) {
+            debug(.remote, "Untethered: the watch had another copy of a command from the iPhone's screens; waiting for its answer")
+            return
+        }
+        if case .noAnswer = answer {} else { phoneScreenCommands.remove(id) }
         if let wait = remoteTreatmentWaits.removeValue(forKey: id) {
             if case .noAnswer = answer {} else { remoteTreatmentAnswered.insert(id) }
             wait.resume(returning: answer)
@@ -3503,6 +3526,8 @@ struct WatchReadiness {
     let readerOn: Bool
     let sensorName: String
     let sensorReady: Bool
+    /// c384: the watch has found the sensor, but it refuses the watch's pairing (older watch apps don't say).
+    let sensorRefuses: Bool
 
     private static let key = "untethered.watchReadiness"
 
@@ -3511,8 +3536,12 @@ struct WatchReadiness {
         let before = latest
         let on = payload["readerOn"] as? Bool ?? false, ready = payload["sensorReady"] as? Bool ?? false
         let pod = payload["podKnown"] as? Bool ?? false
-        if before?.readerOn != on || before?.sensorReady != ready || before?.podKnown != pod {
-            debug(.watch, "Untethered: the watch reports reader \(on ? "on" : "off"), sensor \(ready ? "ready" : "not ready"), pod \(pod ? "known" : "not known")")
+        let refuses = payload["sensorRefuses"] as? Bool ?? false
+        if before?.readerOn != on || before?.sensorReady != ready || before?.podKnown != pod || before?.sensorRefuses != refuses {
+            debug(
+                .watch,
+                "Untethered: the watch reports reader \(on ? "on" : "off"), sensor \(ready ? "ready" : refuses ? "refusing the watch's pairing" : "not ready"), pod \(pod ? "known" : "not known")"
+            )
         }
         var saved = payload
         saved["at"] = Date().timeIntervalSince1970
@@ -3527,7 +3556,8 @@ struct WatchReadiness {
             podKnown: saved["podKnown"] as? Bool ?? false,
             readerOn: saved["readerOn"] as? Bool ?? false,
             sensorName: saved["sensorName"] as? String ?? "",
-            sensorReady: saved["sensorReady"] as? Bool ?? false
+            sensorReady: saved["sensorReady"] as? Bool ?? false,
+            sensorRefuses: saved["sensorRefuses"] as? Bool ?? false
         )
     }
 }
