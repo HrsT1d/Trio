@@ -2034,7 +2034,7 @@ extension UntetheredWatchManager: PumpManagerDelegate {
 
     func pumpManager(_ manager: PumpManager, didUpdate status: PumpManagerStatus, oldStatus _: PumpManagerStatus) {
         // LoopKit#696: delegates are called from any context now, no longer on the delegate queue (main)
-        Self.onMain {
+        Self.onMainSoon {
             guard self.isSessionPump(manager as AnyObject) else { return }
             self.updateBolusState(status)
             self.refresh()
@@ -2042,7 +2042,8 @@ extension UntetheredWatchManager: PumpManagerDelegate {
     }
 
     /// LoopKit#696: device managers call their delegates from any context now; what was on main before stays there.
-    static func onMain(_ work: @escaping () -> Void) {
+    /// Not `onMain`: that one runs its body at once and returns its value, for main-actor callers.
+    static func onMainSoon(_ work: @escaping () -> Void) {
         if Thread.isMainThread { work() } else { DispatchQueue.main.async(execute: work) }
     }
 
@@ -2138,7 +2139,12 @@ extension UntetheredWatchManager: PumpManagerDelegate {
     // MARK: Alerts
 
     /// A scheduled alert (the G7 schedules its session-end warnings days ahead) shows from when it is due.
-    func issueAlert(_ alert: LoopKit.Alert) {
+    /// LoopKit#696: the kits issue alerts from their own Tasks now; the store and the session state are main's.
+    func issueAlert(_ alert: LoopKit.Alert) async {
+        await MainActor.run { self.issueAlertOnMain(alert) }
+    }
+
+    private func issueAlertOnMain(_ alert: LoopKit.Alert) {
         // the fallback's look reads the pod's alerts too; they are the phone's to show
         guard pumpManager != nil || !isWitnessingPod else { return }
         let content = alert.foregroundContent ?? alert.backgroundContent
@@ -2184,7 +2190,11 @@ extension UntetheredWatchManager: PumpManagerDelegate {
         }
     }
 
-    func retractAlert(identifier: LoopKit.Alert.Identifier) {
+    func retractAlert(identifier: LoopKit.Alert.Identifier) async {
+        await MainActor.run { self.retractAlertOnMain(identifier: identifier) }
+    }
+
+    private func retractAlertOnMain(identifier: LoopKit.Alert.Identifier) {
         let id = identifier.managerIdentifier + "." + identifier.alertIdentifier
         store.update { $0.pendingPumpAlerts.removeAll { $0.id == id } }
         UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.notificationID(id)])
@@ -2196,7 +2206,9 @@ extension UntetheredWatchManager: PumpManagerDelegate {
     static func notificationID(_ alertID: String) -> String { notificationPrefix + alertID }
 
     func doesIssuedAlertExist(identifier: LoopKit.Alert.Identifier) async throws -> Bool {
-        data.pendingPumpAlerts.contains { $0.id == identifier.managerIdentifier + "." + identifier.alertIdentifier }
+        await MainActor.run {
+            self.data.pendingPumpAlerts.contains { $0.id == identifier.managerIdentifier + "." + identifier.alertIdentifier }
+        }
     }
 
     func lookupAllUnretracted(managerIdentifier _: String) async throws -> [PersistedAlert] { [] }
