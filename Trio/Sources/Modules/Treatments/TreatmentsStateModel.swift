@@ -925,14 +925,8 @@ extension Treatments {
                     note: noteWithMealTimeReminder(reminderArmed: reminderArmed),
                     enteredBy: CarbsEntry.local,
                     isFPU: false,
-                    fpuID: fat > 0 || protein > 0 ? UUID().uuidString : nil,
-                    isSuperBolus: useSuperBolus,
-                    isReducedBolus: useFattyMealCorrectionFactor
+                    fpuID: fat > 0 || protein > 0 ? UUID().uuidString : nil
                 )]
-                debug(
-                    .bolus,
-                    "saveMeal: carbs=\(carbs) fat=\(fat) protein=\(protein) superBolus=\(useSuperBolus) reducedBolus=\(useFattyMealCorrectionFactor) insulin=\(amount)"
-                )
                 try await carbsStorage.storeCarbs(carbsToStore, areFetchedFromRemote: false)
                 info(.treatments, "Meal saved: carbs \(carbs) g, fat \(fat) g, protein \(protein) g")
 
