@@ -261,7 +261,21 @@ import WatchKit
     private init() {
         // every stored property is set before a method of self runs: Swift refuses `adoptSavedState()` first
         data = store.data
+        Self.turnOffIdlePodScan()
         adoptSavedState()
+    }
+
+    /// Test (fourth tester, 30 December): between loops OmnipodKit keeps a Bluetooth scan for the pod's fault
+    /// advertisement running, armed after every pod connection. On the watch with an Omnipod 5 (a scan filtered on
+    /// the pod's own 128-bit attention UUID) the sensor's link failed at about a third of its readings while that scan
+    /// was armed, and at none while it wasn't (18 December, no watch mode: 96 % of the iPhone's readings). The watch
+    /// talks to the pod at every loop anyway, so it reads a fault at the next loop instead (the pod beeps itself).
+    /// Pairing, the takeover's search and the fallback's look scan as before: they don't depend on this switch.
+    static let idlePodScanOffKey = "OmnipodKit.scanningEnabled"
+    private static func turnOffIdlePodScan() {
+        guard UserDefaults.standard.object(forKey: idlePodScanOffKey) as? Bool != false else { return }
+        UserDefaults.standard.set(false, forKey: idlePodScanOffKey)
+        Task { await WatchLogger.shared.log("⌚️ Untethered: the idle pod scan between loops is off (sensor-link test)", force: true) }
     }
 
     /// Takes on the saved state: at launch, and when a state locked at launch opens later.
@@ -1124,7 +1138,6 @@ import WatchKit
 
     func install(_ pump: PumpManager & ExclusiveDeviceControl) {
         pump.pumpManagerDelegate = self
-        pump.delegateQueue = .main
         pumpManager = pump
         updateBolusState(pump.status)
         savePumpState()
@@ -1256,8 +1269,8 @@ import WatchKit
     /// bond, which the watch can only complete with Trio in front. Nil when the reader has no key for it; nothing is
     /// built then, so the caller's adopt is the only manager.
     private static func sensorPairedByReader(
-        _ configuration: SharedDeviceConfiguration,
-        type: (CGMManager & DeviceConfigurationSharing).Type
+        _ configuration: SharedPluginConfiguration,
+        type: (CGMManager & PluginConfigurationSharing).Type
     ) -> CGMManager? {
         guard var state = watchCGMReaderState(configuration),
               RetiredReaderPairing.hasWatchKey, let slotKey = WatchG7SlotKey.current,
@@ -1288,7 +1301,7 @@ import WatchKit
 
     /// A manager for this sensor with the watch's own key, from a watch mode session's saved state or G7Direct's
     /// pairing, for the reader's first build: nil when the watch has none for it.
-    func knownSensorManager(for configuration: SharedDeviceConfiguration) -> CGMManager? {
+    func knownSensorManager(for configuration: SharedPluginConfiguration) -> CGMManager? {
         guard let type = watchCGMManagers[configuration.managerIdentifier] else { return nil }
         if let saved = Self.dictionary(store.data.cgmBuiltFrom),
            watchCGMManagersByIdentifier[configuration.managerIdentifier]?.sameSensor(saved, configuration.state) == true,
@@ -1301,7 +1314,6 @@ import WatchKit
 
     func install(_ cgm: CGMManager) {
         cgm.cgmManagerDelegate = self
-        cgm.delegateQueue = .main
         cgmManager = cgm
         saveCGMState()
         // a CGM set up with Trio in front checks its acquisition at once, as on every wake
@@ -1587,7 +1599,7 @@ import WatchKit
     /// the watch's own history only: the phone has the real records of it.
     private func bookUnexplainedSinceCopy(
         _ status: UntetheredPodStatus,
-        copy: SharedDeviceConfiguration,
+        copy: SharedPluginConfiguration,
         pump: PumpDeliveryOdometer?
     ) {
         guard let grant = data.grant else { return }
@@ -2376,9 +2388,9 @@ import WatchKit
 
     // MARK: - Persistence of the devices
 
-    static func configuration(_ data: Data) -> SharedDeviceConfiguration? {
+    static func configuration(_ data: Data) -> SharedPluginConfiguration? {
         (try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any])
-            .flatMap(SharedDeviceConfiguration.init(rawValue:))
+            .flatMap(SharedPluginConfiguration.init(rawValue:))
     }
 
     private static func plist(_ value: [String: Any]?) -> Data? {
@@ -2424,7 +2436,7 @@ import WatchKit
         }
         store.update {
             $0.cgmRawValue = Self.plist(["managerIdentifier": cgm.pluginIdentifier, "state": cgm.rawState])
-            if let sharing = cgm as? DeviceConfigurationSharing, let local = Self.plist(sharing.localState) {
+            if let sharing = cgm as? PluginConfigurationSharing, let local = Self.plist(sharing.localState) {
                 $0.localStates[cgm.pluginIdentifier] = local
             }
         }
@@ -2897,7 +2909,6 @@ extension UntetheredWatchManager {
             else { return .notReached("no copy of the pod to look from") }
             // its link messages reach the log; its events and status are kept apart (isSessionPump)
             made.pumpManagerDelegate = self
-            made.delegateQueue = .main
             pump = made
         }
         // A pod this watch never connected to has no handle here, and finding it takes a search, which watchOS
@@ -3074,7 +3085,6 @@ extension UntetheredWatchManager {
         isMeetingPod = true
         // its link messages reach the log; its events and status are kept apart (isSessionPump)
         pump.pumpManagerDelegate = self
-        pump.delegateQueue = .main
         meetingPump = pump
         Task { await WatchLogger.shared.log("⌚️ Untethered: Trio in front, looking for the pod the watch doesn't know yet", force: true) }
         let releaseHold = Self.holdProcess(reason: "Untethered: looking for the new pod", upTo: Self.fallbackWitnessHold)

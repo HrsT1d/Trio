@@ -54,6 +54,9 @@ extension Treatments {
         var iob: Decimal = 0
 
         var currentBG: Decimal = 0
+        var isGlucoseVeryLow = false
+        var isCurrentBGSmoothed = false
+        var isCurrentBGManual = false
         var fifteenMinInsulin: Decimal = 0
         var deltaBG: Decimal = 0
         var targetDifferenceInsulin: Decimal = 0
@@ -63,23 +66,54 @@ extension Treatments {
         var iobInsulinReduction: Decimal = 0
         var wholeCalc: Decimal = 0
         var factoredInsulin: Decimal = 0
-        var insulinCalculated: Decimal = 0
-        var dosingMode: DosingMode = .open
+        /// c330: the calculator's own full bolus and the one from oref's prediction, to compare
+        var classicWholeCalc: Decimal = 0
+        var classicInsulinCalculated: Decimal = 0
+        var orefWholeCalc: Decimal?
+        var orefEventualBG: Decimal = 0
+        var orefCorrectionInsulin: Decimal = 0
+        var orefNewCarbsInsulin: Decimal = 0
+        var orefInsulinCalculated: Decimal = 0
+        var usedOrefPrediction = false
+        /// The setting "Calculate From oref's Prediction"; with it on, the screen says which way the recommendation came.
+        var orefPredictionEnabled = false
 
-        /// What oref says is still needed on top of scheduled basal, discounted by the user's
-        /// Recommended Bolus Percentage and capped at Max Bolus. Never `smbToDeliver`, which oref
-        /// pairs with a compensating low temp that is not enacted here.
-        var algorithmSuggestedBolus: Decimal {
-            guard insulinRequired > 0 else { return 0 }
-            return min(insulinRequired * fraction, maxBolus)
+        /// Where the recommendation came from, for the bolus screen and the details' recommended card: with the setting
+        /// on, or whenever oref's number is shown for comparison. Nil for an ordinary calculator.
+        var recommendationSource: String? {
+            if usedOrefPrediction { return String(localized: "From oref's prediction") }
+            if orefPredictionEnabled { return String(localized: "From the calculator (no oref prediction)") }
+            return orefWholeCalc == nil ? nil : String(localized: "From the calculator")
         }
-
+        var insulinCalculated: Decimal = 0
         var fraction: Decimal = 0
         var basal: Decimal = 0
         var fattyMeals: Bool = false
         var fattyMealFactor: Decimal = 0
         var useFattyMealCorrectionFactor: Bool = false
         var displayPresets: Bool = true
+        var showMealTime: Bool = true
+        var showMealNote: Bool = true
+        var showExternalInsulin: Bool = true
+        // the sheet's optional parts (Settings › Treatments › Treatment Sheet)
+        var showTreatmentChart: Bool = true
+        var treatmentSheetRows: [TreatmentSheetRow] = TreatmentSheetRow.defaultOrder
+        var treatmentSheetPills: [TreatmentSheetPill] = TreatmentSheetPill.defaultPills
+
+        /// The rows the sheet shows: chosen, and their feature on.
+        var visibleSheetRows: [TreatmentSheetRow] {
+            treatmentSheetRows.filter { row in
+                switch row {
+                case .fatProtein: useFPUconversion
+                case .bolusOptions: fattyMeals || sweetMeals
+                case .mealReminder: mealTimeReminderEnabled
+                default: true
+                }
+            }
+        }
+
+        /// Fat and protein can be entered and are chosen for the sheet.
+        var showsFatProtein: Bool { visibleSheetRows.contains(.fatProtein) }
         var confirmBolus: Bool = false
 
         var currentBasal: Decimal = 0
@@ -121,6 +155,10 @@ extension Treatments {
         var summary: String = ""
 
         var externalInsulin: Bool = false
+        /// kk-boost: the bolus in this many parts (1 = not split), each after the one before and a 30 s pause.
+        var splitParts: Int = 1
+        /// Not for external insulin, nor while the Apple Watch has the pump.
+        var canSplitBolus: Bool { amount > 0 && !externalInsulin && watchWithPump == nil }
         var showInfo: Bool = false
         var glucoseFromPersistence: [GlucoseStored] = []
         /// Most recent reading. This model fetches glucose sorted `ascending: false`, so the
@@ -382,16 +420,22 @@ extension Treatments {
         @MainActor private func setupSettings() async {
             units = settingsManager.settings.units
             fraction = settings.settings.overrideFactor
-            dosingMode = settings.settings.dosingMode
             fattyMeals = settings.settings.fattyMeals
             fattyMealFactor = settings.settings.fattyMealFactor
             sweetMeals = settings.settings.sweetMeals
             sweetMealFactor = settings.settings.sweetMealFactor
             mealTimeReminderEnabled = settings.settings.mealTimeReminderEnabled
+            orefPredictionEnabled = settings.settings.bolusFromOrefPrediction
             mealTimeReminderMinutes = 0
 
             mealTimeReminderPresets = TrioSettings.normalizedMealTimeReminderPresets(settings.settings.mealTimeReminderPresets)
             displayPresets = settings.settings.displayPresets
+            showMealTime = settings.settings.showMealTime
+            showMealNote = settings.settings.showMealNote
+            showExternalInsulin = settings.settings.showExternalInsulin
+            showTreatmentChart = settings.settings.showTreatmentChart
+            treatmentSheetRows = settings.settings.treatmentSheetRows
+            treatmentSheetPills = settings.settings.treatmentSheetPills
             confirmBolus = settings.settings.confirmBolus
             forecastDisplayType = settings.settings.forecastDisplayType
             lowGlucose = settingsManager.settings.low
@@ -518,6 +562,14 @@ extension Treatments {
                 wholeCalc = result.wholeCalc
                 factoredInsulin = result.factoredInsulin
                 fifteenMinInsulin = result.fifteenMinutesInsulin
+                classicWholeCalc = result.classicWholeCalc ?? result.wholeCalc
+                classicInsulinCalculated = result.classicInsulinCalculated ?? result.insulinCalculated
+                orefWholeCalc = result.orefWholeCalc
+                orefEventualBG = result.orefEventualBG ?? 0
+                orefCorrectionInsulin = result.orefCorrectionInsulin ?? 0
+                orefNewCarbsInsulin = result.orefNewCarbsInsulin ?? 0
+                orefInsulinCalculated = result.orefInsulinCalculated ?? 0
+                usedOrefPrediction = result.usedOrefPrediction
             }
 
             return apsManager.roundBolus(amount: result.insulinCalculated)
@@ -772,7 +824,14 @@ extension Treatments {
                         self.isAwaitingDeterminationResult = true
                     }
                     info(.bolus, "Bolus of \(maxAmount) U requested")
-
+                    let parts = await MainActor.run { () -> Int in
+                        defer { self.splitParts = 1 }
+                        return self.splitParts
+                    }
+                    if parts > 1 {
+                        return await SplitBolus.shared.start(total: maxAmount, count: parts, aps: apsManager)
+                    }
+                    // `enactBolus` reports the outcome through the callback before it returns.
                     var enacted = false
                     await apsManager.enactBolus(amount: maxAmount, isSMB: false) { success, _ in
                         enacted = success
@@ -814,8 +873,8 @@ extension Treatments {
                     }
                     // store external dose to pump history
                     await pumpHistoryStorage.storeExternalInsulinEvent(amount: amount, timestamp: date)
-                    info(.bolus, "External insulin of \(amount) U logged")
                     logged = true
+                    info(.bolus, "External insulin of \(amount) U logged")
                     // perform determine basal sync
                     try await apsManager.determineBasalSync()
                 }
@@ -976,8 +1035,13 @@ extension Treatments.StateModel {
         // Store all objects for the forecast graph
         glucoseFromPersistence = objects
 
+        func algorithmGlucose(_ glucose: GlucoseStored?) -> Decimal {
+            guard let glucose else { return 0 }
+            return Decimal(BaseGlucoseStorage.algorithmGlucoseValue(for: glucose, shouldSmoothGlucose: isSmoothingEnabled))
+        }
+
         // Always use the most recent reading for current glucose
-        let lastGlucose = objects.first?.glucose ?? 0
+        let lastGlucose = algorithmGlucose(objects.first)
 
         // Filter for readings less than 20 minutes old
         let twentyMinutesAgo = Date().addingTimeInterval(-20 * 60)
@@ -988,15 +1052,19 @@ extension Treatments.StateModel {
 
         // Calculate delta using newest and oldest readings within 20-minute window
         let delta: Decimal
-        if let newestInWindow = recentObjects.first?.glucose, let oldestInWindow = recentObjects.last?.glucose {
+        if let newestInWindow = recentObjects.first, let oldestInWindow = recentObjects.last {
             // Newest is at index 0, oldest is at the last index
-            delta = Decimal(newestInWindow) - Decimal(oldestInWindow)
+            delta = algorithmGlucose(newestInWindow) - algorithmGlucose(oldestInWindow)
         } else {
             // Not enough data points in the window
             delta = 0
         }
 
-        currentBG = Decimal(lastGlucose)
+        currentBG = lastGlucose
+        isCurrentBGSmoothed = isSmoothingEnabled && objects.first.map { !$0.isManual && ($0.smoothedGlucose ?? 0) != 0 } == true
+        isCurrentBGManual = objects.first?.isManual == true
+        // Smoothing lags a fast drop, so the raw reading also counts
+        isGlucoseVeryLow = min(lastGlucose, Decimal(objects.first?.glucose ?? 0)) < 54
         deltaBG = delta
     }
 

@@ -5,6 +5,7 @@ import LoopKit
 import LoopKitUI
 import SwiftDate
 import Swinject
+import UserNotifications
 
 protocol APSManager {
     func heartbeat(date: Date)
@@ -722,6 +723,18 @@ final class BaseAPSManager: APSManager, Injectable {
 
     func enactBolus(amount: Double, isSMB: Bool, completion: ((BolusEnactmentResult) -> Void)?) async {
         let requestedAt = Date()
+        // kk-boost: no other bolus between the parts of a split bolus (a remote one, a second from the screen); a
+        // part of a plan stopped meanwhile doesn't go either
+        let splitPart = SplitBolusGate.currentPart
+        if splitPart == nil, SplitBolusGate.isRunning {
+            warning(.bolus, "Bolus of \(amount) U not enacted: a split bolus is under way")
+            completion?(.failed(message: SplitBolusGate.busyMessage, error: nil))
+            return
+        }
+        if let splitPart, SplitBolusGate.isStopped(splitPart) {
+            completion?(.failed(message: SplitBolusGate.stoppedMessage, error: nil))
+            return
+        }
         // Answer every caller: a silent return here left the watch waiting on "Processing…" forever
         guard amount > 0 else {
             warning(.bolus, "Bolus of \(amount) U not enacted, amount must be above 0")
@@ -765,7 +778,13 @@ final class BaseAPSManager: APSManager, Injectable {
         debug(.bolus, "Enacting bolus \(roundedAmount) U, \(isSMB ? "automatic" : "manual")")
 
         do {
-            try await pump.enactBolus(units: roundedAmount, automatic: isSMB)
+            if let splitPart, SplitBolusGate.isStopped(splitPart) {
+                completion?(.failed(message: SplitBolusGate.stoppedMessage, error: nil))
+                return
+            }
+            try await pump.enactBolus(doseId: UUID(), units: roundedAmount, automatic: isSMB)
+            // kk-boost: the last part of a split bolus is with the pump: the loop that follows counts all of it
+            if let splitPart { SplitBolusGate.partStarted(splitPart) }
             PhoneLastDose.note()
             info(.bolus, "Bolus enacted: \(roundedAmount) U, \(isSMB ? "automatic" : "manual")")
             bolusProgress.send(0)
@@ -789,7 +808,7 @@ final class BaseAPSManager: APSManager, Injectable {
             // nothing, as the loop that follows decides afresh.
             var retryError: Error?
             if String(describing: bolusError).contains("Another controller has used this pod") {
-                if !isSMB {
+                if !isSMB, splitPart.map({ !SplitBolusGate.isStopped($0) }) ?? true {
                     switch await retryRefusedBolus(
                         units: roundedAmount,
                         requestedAt: requestedAt,
@@ -797,6 +816,7 @@ final class BaseAPSManager: APSManager, Injectable {
                         pump: pump
                     ) {
                     case .given:
+                        if let splitPart { SplitBolusGate.partStarted(splitPart) }
                         PhoneLastDose.note()
                         info(.bolus, "Bolus enacted on the second try: \(roundedAmount) U, manual")
                         bolusProgress.send(0)
@@ -937,7 +957,7 @@ final class BaseAPSManager: APSManager, Injectable {
         }
         debug(.bolus, "Bolus of \(units) U was refused after the watch's look at the pod; the pump is back, trying once more")
         do {
-            try await pump.enactBolus(units: units, automatic: false)
+            try await pump.enactBolus(doseId: UUID(), units: units, automatic: false)
             return .given
         } catch {
             if String(describing: error).contains("Another controller has used this pod") {
@@ -954,7 +974,12 @@ final class BaseAPSManager: APSManager, Injectable {
     )
 
     func cancelBolus(_ callback: ((Bool, String) -> Void)?) async {
-        guard let pump = pumpManager, pump.status.pumpStatus.bolusing else { return }
+        // kk-boost: cancelling a part of a split bolus stops the parts still to come
+        let stoppedPlan = await SplitBolus.shared.stop(reason: String(localized: "The bolus was cancelled."))
+        guard let pump = pumpManager, pump.status.pumpStatus.bolusing else {
+            if stoppedPlan { callback?(true, String(localized: "Split bolus stopped.")) }
+            return
+        }
         debug(.bolus, "Cancelling bolus")
         do {
             _ = try await pump.cancelBolus()
@@ -1045,10 +1070,23 @@ final class BaseAPSManager: APSManager, Injectable {
             throw APSError.manualBasalTemp(message: "Loop not possible during the manual basal temp")
         }
 
-        let (rateDecimal, durationInSeconds, smbToDeliver) = values
+        // kk-boost: while a split bolus runs, the loop sees only its parts given so far and would add insulin for the
+        // rest: no SMB and no temp basal above zero until its last part is with the pump. A zero temp still goes.
+        if SplitBolusGate.isRunning {
+            let (rate, duration, _, tempBasalDoseId, _) = values
+            if let rate, let duration, rate.decimalValue == 0 {
+                try await performBasal(pump: pump, doseId: tempBasalDoseId, rate: rate, duration: duration)
+                info(.loop, "Zero temp enacted during a split bolus; no SMB")
+                return true
+            }
+            info(.loop, "Determination not enacted: a split bolus is under way")
+            return false
+        }
+
+        let (rateDecimal, durationInSeconds, smbToDeliver, tempBasalDoseId, smbDoseId) = values
 
         if let rate = rateDecimal, let duration = durationInSeconds {
-            try await performBasal(pump: pump, rate: rate, duration: duration)
+            try await performBasal(pump: pump, doseId: tempBasalDoseId, rate: rate, duration: duration)
             PhoneLastDose.note()
             info(.loop, "Temp basal enacted: \(rate) U/h for \(Int(duration / 60)) min")
         }
@@ -1059,16 +1097,17 @@ final class BaseAPSManager: APSManager, Injectable {
         {
             info(.loop, "SMB \(smb) U not given: the watch's records aren't in yet (untethered)")
         } else if let smb = smbToDeliver, smb.compare(NSDecimalNumber(value: 0)) == .orderedDescending {
-            try await performBolus(pump: pump, smbToDeliver: smb)
+            try await performBolus(pump: pump, doseId: smbDoseId, smbToDeliver: smb)
             PhoneLastDose.note()
             info(.loop, "SMB enacted: \(smb) U")
         }
         return true
     }
 
-    /// Temp basal and SMB of the determination with this id; nil if it wasn't saved or was already enacted.
+    /// Temp basal, SMB and their dose ids of the determination with this id; nil if it wasn't saved or was already
+    /// enacted. A determination from before the dose ids gets new ones.
     static func dosingValues(ofDeterminationWithID id: UUID, on context: NSManagedObjectContext) async throws
-        -> (NSDecimalNumber?, TimeInterval?, NSDecimalNumber?)?
+        -> (NSDecimalNumber?, TimeInterval?, NSDecimalNumber?, UUID, UUID)?
     {
         try await context.perform {
             let request = OrefDetermination.fetchRequest() as NSFetchRequest<OrefDetermination>
@@ -1080,22 +1119,22 @@ final class BaseAPSManager: APSManager, Injectable {
             let duration = determination.duration.flatMap { TimeInterval(truncating: $0) * 60 }
             let smbToDeliver = determination.smbToDeliver ?? 0
 
-            return (rate, duration, smbToDeliver)
+            return (rate, duration, smbToDeliver, determination.tempBasalDoseId ?? UUID(), determination.smbDoseId ?? UUID())
         }
     }
 
-    private func performBasal(pump: PumpManager, rate: NSDecimalNumber, duration: TimeInterval) async throws {
+    private func performBasal(pump: PumpManager, doseId: UUID, rate: NSDecimalNumber, duration: TimeInterval) async throws {
         // the algorithm already floored this against the pump's own table, so don't floor it
         // again here: the Decimal -> Double hop can land a hair low and cost a whole increment
         let unitsPerHour = rate.decimalValue.nearestDouble
         if pump.roundToSupportedBasalRate(unitsPerHour: unitsPerHour) != unitsPerHour {
             debug(.pump, "Temp basal \(unitsPerHour) U/h is not on the pump's rate table")
         }
-        try await pump.enactTempBasal(unitsPerHour: unitsPerHour, for: duration)
+        try await pump.enactTempBasal(doseId: doseId, unitsPerHour: unitsPerHour, for: duration)
     }
 
-    private func performBolus(pump: PumpManager, smbToDeliver: NSDecimalNumber) async throws {
-        try await pump.enactBolus(units: smbToDeliver.decimalValue.nearestDouble, automatic: true)
+    private func performBolus(pump: PumpManager, doseId: UUID, smbToDeliver: NSDecimalNumber) async throws {
+        try await pump.enactBolus(doseId: doseId, units: smbToDeliver.decimalValue.nearestDouble, automatic: true)
         bolusProgress.send(0)
     }
 
@@ -1307,9 +1346,9 @@ final class BaseAPSManager: APSManager, Injectable {
 }
 
 private extension PumpManager {
-    func enactTempBasal(unitsPerHour: Double, for duration: TimeInterval) async throws {
+    func enactTempBasal(doseId: UUID, unitsPerHour: Double, for duration: TimeInterval) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-            self.enactTempBasal(decisionId: nil, unitsPerHour: unitsPerHour, for: duration) { error in
+            self.enactTempBasal(doseId: doseId, unitsPerHour: unitsPerHour, for: duration) { error in
                 if let error = error {
                     debug(.pump, "Temp basal command failed: \(unitsPerHour) U/h for \(Int(duration / 60)) min")
                     continuation.resume(throwing: error)
@@ -1320,11 +1359,11 @@ private extension PumpManager {
         }
     }
 
-    func enactBolus(units: Double, automatic: Bool) async throws {
+    func enactBolus(doseId: UUID, units: Double, automatic: Bool) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
             let automaticValue = automatic ? BolusActivationType.automatic : BolusActivationType.manualRecommendationAccepted
 
-            self.enactBolus(decisionId: nil, units: units, activationType: automaticValue) { error in
+            self.enactBolus(doseId: doseId, units: units, activationType: automaticValue) { error in
                 if let error = error {
                     debug(.pump, "Bolus command failed: \(units) U")
                     continuation.resume(throwing: error)
@@ -1372,7 +1411,7 @@ extension BaseAPSManager: SettingsObserver {
         guard case let .tempBasal(dose) = pump.status.basalDeliveryState, dose.automatic ?? true else { return }
 
         do {
-            try await pump.enactTempBasal(unitsPerHour: 0, for: 0)
+            try await pump.enactTempBasal(doseId: UUID(), unitsPerHour: 0, for: 0)
             info(.pump, "Temp basal cancelled for basal testing")
         } catch {
             warning(.pump, "Cancelling temp basal for basal testing failed", error: error)
@@ -1438,5 +1477,257 @@ enum PhoneLastDose {
 
     static func note(_ date: Date = Date()) {
         UserDefaults.standard.set(date, forKey: key)
+    }
+}
+
+// MARK: - Split bolus (kk-boost)
+
+/// kk-boost: what `APSManager` checks of a split bolus, from any queue.
+enum SplitBolusGate {
+    static let busyMessage = String(localized: "A split bolus is under way. Wait for its last part, or stop it.")
+    static let stoppedMessage = String(localized: "The split bolus was stopped.")
+
+    /// One part's pass through `APSManager.enactBolus`, as a task local: only the plan's own task carries it, so a
+    /// remote bolus at the same moment can't pass as a part.
+    struct Part: Sendable {
+        let plan: UUID
+        let index: Int
+        let isLast: Bool
+    }
+
+    @TaskLocal static var currentPart: Part?
+
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var activePlan: UUID?
+    nonisolated(unsafe) private static var stoppedPlans: Set<UUID> = []
+
+    static var isRunning: Bool { lock.withLock { activePlan != nil } }
+
+    static func isStopped(_ part: Part) -> Bool {
+        lock.withLock { stoppedPlans.contains(part.plan) || activePlan != part.plan }
+    }
+
+    /// The pump took this part; after the last one the loop may dose again.
+    static func partStarted(_ part: Part) {
+        guard part.isLast else { return }
+        lock.withLock { if activePlan == part.plan { activePlan = nil } }
+    }
+
+    static func begin(_ plan: UUID) -> Bool {
+        lock.withLock {
+            guard activePlan == nil else { return false }
+            activePlan = plan
+            return true
+        }
+    }
+
+    static func isActive(_ plan: UUID) -> Bool { lock.withLock { activePlan == plan } }
+
+    /// Ends `plan`, or the running one; true when it was running.
+    @discardableResult static func end(_ plan: UUID? = nil, stopped: Bool) -> Bool {
+        lock.withLock {
+            guard let active = activePlan, plan == nil || plan == active else { return false }
+            if stopped { stoppedPlans.insert(active) }
+            activePlan = nil
+            return true
+        }
+    }
+}
+
+
+/// A manual bolus given in up to three parts, each 30 s after the one before has finished (kk-boost, 23 December: asked
+/// for by Kristin's T1D). While it runs the loop gives no SMB and no temp above zero, so it doesn't add insulin for the
+/// parts still to come, and no other bolus goes out. Stop on the home screen, or cancelling a part, stops the rest. A
+/// part that can't start within 3 minutes of its time (Trio held back in the background) isn't given late, and a notice
+/// booked ahead says so even when Trio was closed.
+@MainActor @Observable final class SplitBolus {
+    static let shared = SplitBolus()
+
+    nonisolated static let pause: TimeInterval = 30
+    nonisolated static let maxParts = 3
+    /// A part this late isn't given any more.
+    nonisolated static let lateLimit: TimeInterval = 3 * 60
+    /// The pod's delivery rate (Omnipod 40 s per unit) and the most a part is waited for, per unit.
+    nonisolated static let secondsPerUnit: TimeInterval = 40
+    nonisolated static let secondsPerUnitLimit: TimeInterval = 60
+
+    nonisolated private static let unconfirmedNoticeID = "splitBolus.unconfirmed"
+
+    typealias Part = SplitBolusGate.Part
+
+    /// For the home screen: what is under way.
+    struct Status: Equatable {
+        let nextPart: Int
+        let parts: Int
+        let units: [Double]
+    }
+
+    private(set) var status: Status?
+    @ObservationIgnored private var runTask: Task<Void, Never>?
+
+    /// `total` in `count` parts of whole pump increments; the last takes what is left. Fewer parts when a part
+    /// would be below one increment.
+    nonisolated static func parts(total: Double, count: Int, increment: Double) -> [Double] {
+        guard total > 0, increment > 0 else { return [] }
+        let steps = Int((total / increment).rounded())
+        let n = max(1, min(count, maxParts, steps))
+        let base = steps / n
+        var result = [Double](repeating: Double(base) * increment, count: n)
+        result[n - 1] = Double(steps - base * (n - 1)) * increment
+        return result.map { ($0 / increment).rounded() * increment }
+    }
+
+    /// Gives the first part now and starts the plan for the rest. True when the first part went out, or may have.
+    func start(total: Double, count: Int, aps: APSManager) async -> Bool {
+        guard let pump = aps.pumpManager else { return false }
+        guard !SplitBolusGate.isRunning else {
+            notify(title: String(localized: "Split Bolus Not Started"), body: SplitBolusGate.busyMessage, id: "splitBolus.busy")
+            return false
+        }
+        let increment = pump.supportedBolusVolumes.first ?? 0.05
+        let parts = Self.parts(total: total, count: count, increment: increment)
+        guard let first = parts.first else { return false }
+        guard parts.count > 1 else {
+            var result: BolusEnactmentResult?
+            await aps.enactBolus(amount: first, isSMB: false) { result = $0 }
+            switch result {
+            case .enacted,
+                 .uncertainDelivery: return true
+            case .failed,
+                 .none: return false
+            }
+        }
+        let plan = UUID()
+        guard SplitBolusGate.begin(plan) else { return false }
+        info(.bolus, "Split bolus: \(total) U in \(parts.count) parts \(parts.map { "\($0)" }.joined(separator: " + ")) U, 30 s apart")
+        status = Status(nextPart: 1, parts: parts.count, units: parts)
+        // booked ahead: comes also if Trio is closed before the last part
+        let expectedEnd = parts.reduce(0) { $0 + $1 * Self.secondsPerUnit } + Double(parts.count - 1) * Self.pause
+        bookUnconfirmedNotice(after: expectedEnd + Self.lateLimit + 60, total: total)
+
+        let result = await enact(parts[0], part: Part(plan: plan, index: 0, isLast: false), aps: aps)
+        switch result {
+        case .enacted:
+            runTask = Task { @MainActor [weak self] in
+                await self?.deliverRest(parts, plan: plan, aps: aps)
+            }
+            return true
+        case .uncertainDelivery:
+            finish(plan, given: 0, total: total, uncertain: parts[0], why: result?.message ?? "")
+            return true
+        case .failed,
+             .none:
+            finish(plan, given: 0, total: total, uncertain: nil, why: nil)
+            return false
+        }
+    }
+
+    /// Stops the parts still to come. True when a plan was running.
+    @discardableResult func stop(reason: String) async -> Bool {
+        guard SplitBolusGate.end(stopped: true) else { return false }
+        runTask?.cancel()
+        status = nil
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.unconfirmedNoticeID])
+        info(.bolus, "Split bolus stopped: \(reason)")
+        return true
+    }
+
+    private func enact(_ units: Double, part: Part, aps: APSManager) async -> BolusEnactmentResult? {
+        var result: BolusEnactmentResult?
+        await SplitBolusGate.$currentPart.withValue(part) {
+            await aps.enactBolus(amount: units, isSMB: false) { result = $0 }
+        }
+        return result
+    }
+
+    private func deliverRest(_ parts: [Double], plan: UUID, aps: APSManager) async {
+        var given = parts[0]
+        let total = parts.reduce(0, +)
+        var partStarted = Date()
+        for index in 1 ..< parts.count {
+            func stopped() -> Bool { !SplitBolusGate.isActive(plan) }
+            // when this part is due: the one before delivered at the pod's rate, then the pause
+            let due = partStarted.addingTimeInterval(parts[index - 1] * Self.secondsPerUnit + Self.pause)
+            let limit = Date().addingTimeInterval(parts[index - 1] * Self.secondsPerUnitLimit + 60)
+            while !stopped(), Date() < limit, aps.pumpManager?.status.bolusState != .noBolus {
+                try? await Task.sleep(nanoseconds: 2_000_000_000)
+            }
+            if stopped() { return }
+            guard aps.pumpManager?.status.bolusState == .noBolus else {
+                return finish(plan, given: given, total: total, uncertain: nil,
+                              why: String(localized: "The pump still reports the part before as running."))
+            }
+            status = Status(nextPart: index, parts: parts.count, units: parts)
+            try? await Task.sleep(nanoseconds: UInt64(Self.pause * 1_000_000_000))
+            if stopped() { return }
+            guard Date().timeIntervalSince(due) < Self.lateLimit else {
+                return finish(plan, given: given, total: total, uncertain: nil,
+                              why: String(localized: "Trio was held back in the background, and a late part isn't given."))
+            }
+            guard UntetheredGate.phoneMayDose else {
+                return finish(plan, given: given, total: total, uncertain: nil, why: String(localized: "The iPhone may not dose now."))
+            }
+            let result = await enact(parts[index], part: Part(plan: plan, index: index, isLast: index == parts.count - 1), aps: aps)
+            switch result {
+            case .enacted:
+                given += parts[index]
+                partStarted = Date()
+                // the notice moves on with the plan: what is still to come, and its margin
+                let rest = parts[(index + 1)...].reduce(0) { $0 + $1 * Self.secondsPerUnit + Self.pause }
+                bookUnconfirmedNotice(after: parts[index] * Self.secondsPerUnit + rest + Self.lateLimit + 60, total: total)
+                info(.bolus, "Split bolus: part \(index + 1) of \(parts.count), \(parts[index]) U, started")
+            case .uncertainDelivery:
+                return finish(plan, given: given, total: total, uncertain: parts[index], why: result?.message ?? "")
+            case .failed,
+                 .none:
+                if stopped() { return }
+                return finish(plan, given: given, total: total, uncertain: nil, why: result?.message ?? "")
+            }
+        }
+        finish(plan, given: given, total: total, uncertain: nil, why: nil)
+    }
+
+    /// Ends the plan; `why` set: stopped early, said in a notice.
+    private func finish(_ plan: UUID, given: Double, total: Double, uncertain: Double?, why: String?) {
+        SplitBolusGate.end(plan, stopped: false)
+        status = nil
+        UNUserNotificationCenter.current().removePendingNotificationRequests(withIdentifiers: [Self.unconfirmedNoticeID])
+        guard let why else { return }
+        let left = max(0, total - given - (uncertain ?? 0))
+        warning(.bolus, "Split bolus stopped after \(given) of \(total) U\(uncertain.map { ", \($0) U unconfirmed" } ?? ""): \(why)")
+        var body = String(localized: "\(given.formatted()) U of \(total.formatted()) U given.")
+        if let uncertain {
+            body += " " + String(localized: "\(uncertain.formatted()) U may have been given: the pump's answer was lost. Don't repeat it.")
+        }
+        if left > 0 { body += " " + String(localized: "\(left.formatted()) U not given.") }
+        body += " " + why
+        notify(title: String(localized: "Split Bolus Stopped"), body: body, id: "splitBolus.stopped")
+    }
+
+    private func bookUnconfirmedNotice(after seconds: TimeInterval, total: Double) {
+        let content = UNMutableNotificationContent()
+        content.title = String(localized: "Split Bolus Not Confirmed")
+        content.body = String(
+            localized: "Trio couldn't confirm all parts of the \(total.formatted()) U split bolus. Check the pump's history before giving more."
+        )
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        UNUserNotificationCenter.current().add(UNNotificationRequest(
+            identifier: Self.unconfirmedNoticeID,
+            content: content,
+            trigger: UNTimeIntervalNotificationTrigger(timeInterval: seconds, repeats: false)
+        ))
+    }
+
+    private func notify(title: String, body: String, id: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        content.interruptionLevel = .timeSensitive
+        UNUserNotificationCenter.current().add(
+            UNNotificationRequest(identifier: id, content: content, trigger: nil),
+            withCompletionHandler: nil
+        )
     }
 }

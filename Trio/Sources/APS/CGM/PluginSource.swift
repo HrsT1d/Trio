@@ -32,7 +32,6 @@ final class PluginSource: GlucoseSource {
         self.glucoseManager = glucoseManager
 
         cgmManager = glucoseManager.cgmManager
-        cgmManager?.delegateQueue = processQueue
         cgmManager?.cgmManagerDelegate = self
         // didSet doesn't fire from the defining class's own init.
         publishCGMStatus()
@@ -180,7 +179,7 @@ extension PluginSource: CGMManagerDelegate {
 
             // Jonas Björkert's patch (bjorkert/Trio patches/unreliable_glucose_upload.patch): the G7's unreliable
             // readings, live and backfilled, to Nightscout for LoopFollow
-            if UnsureGlucoseStore.isEnabled, let g7 = manager as? G7CGMManager {
+            if let g7 = manager as? G7CGMManager {
                 let unreliable = g7.takeUnreliableReadings()
                 if !unreliable.isEmpty, let settings = self.glucoseManager?.settingsManager?.settings,
                    settings.isUploadEnabled, settings.uploadGlucose
@@ -217,10 +216,8 @@ extension PluginSource: CGMManagerDelegate {
         }
     }
 
-    func startDateToFilterNewData(for _: CGMManager) -> Date? {
-        dispatchPrecondition(condition: .onQueue(processQueue))
-
-        return glucoseStorage.lastGlucoseDate()
+    func startDateToFilterNewData(for _: CGMManager) async -> Date? {
+        await processQueue.perform { self.glucoseStorage.lastGlucoseDate() }
     }
 
     func cgmManagerDidUpdateState(_ cgmManager: CGMManager) {
@@ -444,9 +441,7 @@ final class UnsureGlucoseStore: ObservableObject {
             defaults.set(old, forKey: enabledKey)
             defaults.removeObject(forKey: oldEnabledKey)
         }
-        // tester/watchmode: unreliable readings are never kept, shown or uploaded; the setting is not offered
-        defaults.set(false, forKey: enabledKey)
-        return false
+        return defaults.bool(forKey: enabledKey)
     }
 
     /// Turning it off drops what is kept; either way the empty set tells the watch at once.
