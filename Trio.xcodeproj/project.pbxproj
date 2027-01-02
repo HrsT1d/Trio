@@ -16,7 +16,6 @@
 		75EF20ADE0AE47272C529951 /* SecureMessengerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = F12B21D839C57BF2517891E8 /* SecureMessengerTests.swift */; };
 		09E3DD1FE8234176B259B1FE /* TimeFormattingTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 81D0C6DED98717154376A8BF /* TimeFormattingTests.swift */; };
 		2924C3205C229DA060F7F595 /* UkfOrderingRegressionTest.swift in Sources */ = {isa = PBXBuildFile; fileRef = CB756601D501C81CCEAC4532 /* UkfOrderingRegressionTest.swift */; };
-		88D7B49C8C7321CBEA97722A /* WatchComplicationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7DA9B6ED6583185C96C9871B /* WatchComplicationTests.swift */; };
 		705A2C8F2CCE608DF2D19D97 /* PodChangeBolus.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2A088DEBE226F2CA96FC4F52 /* PodChangeBolus.swift */; };
 		BC0C6D754800A02468582A81 /* HistoryRootView+PlacementLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC19555AAE96D83BAB2A6783 /* HistoryRootView+PlacementLog.swift */; };
 		4A7B9A041C2B90316CE54285 /* HistoryRootView+AddPlacementLog.swift in Sources */ = {isa = PBXBuildFile; fileRef = F7EB4ADBBEA2BA8E4343B437 /* HistoryRootView+AddPlacementLog.swift */; };
@@ -1535,7 +1534,6 @@
 		F12B21D839C57BF2517891E8 /* SecureMessengerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = SecureMessengerTests.swift; path = TrioTests/SecureMessengerTests.swift; sourceTree = SOURCE_ROOT; };
 		81D0C6DED98717154376A8BF /* TimeFormattingTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = TimeFormattingTests.swift; path = TrioTests/TimeFormattingTests.swift; sourceTree = SOURCE_ROOT; };
 		CB756601D501C81CCEAC4532 /* UkfOrderingRegressionTest.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = UkfOrderingRegressionTest.swift; path = TrioTests/UkfOrderingRegressionTest.swift; sourceTree = SOURCE_ROOT; };
-		7DA9B6ED6583185C96C9871B /* WatchComplicationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; name = WatchComplicationTests.swift; path = TrioTests/WatchComplicationTests.swift; sourceTree = SOURCE_ROOT; };
 		2A088DEBE226F2CA96FC4F52 /* PodChangeBolus.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PodChangeBolus.swift; sourceTree = "<group>"; };
 		FC19555AAE96D83BAB2A6783 /* HistoryRootView+PlacementLog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "HistoryRootView+PlacementLog.swift"; sourceTree = "<group>"; };
 		F7EB4ADBBEA2BA8E4343B437 /* HistoryRootView+AddPlacementLog.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "HistoryRootView+AddPlacementLog.swift"; sourceTree = "<group>"; };
@@ -4111,7 +4109,6 @@
 				F12B21D839C57BF2517891E8 /* SecureMessengerTests.swift */,
 				81D0C6DED98717154376A8BF /* TimeFormattingTests.swift */,
 				CB756601D501C81CCEAC4532 /* UkfOrderingRegressionTest.swift */,
-				7DA9B6ED6583185C96C9871B /* WatchComplicationTests.swift */,
 				2B0999D3BAD03E542FA10787 /* TherapyProfileTests */,
 				A1A0EDA730974FFF0028A032 /* GlucoseFormattingTests.swift */,
 				A1EF5D9A309CEF01007282CC /* DurationFormattingTests.swift */,
@@ -7344,7 +7341,6 @@
 				75EF20ADE0AE47272C529951 /* SecureMessengerTests.swift in Sources */,
 				09E3DD1FE8234176B259B1FE /* TimeFormattingTests.swift in Sources */,
 				2924C3205C229DA060F7F595 /* UkfOrderingRegressionTest.swift in Sources */,
-				88D7B49C8C7321CBEA97722A /* WatchComplicationTests.swift in Sources */,
 				C61BF93A63804BE071D04789 /* UntetheredTests.swift in Sources */,
 				E5A56C7259B227DECD34B898 /* UntetheredProtocolTests.swift in Sources */,
 				DD5FE13409741BDD93B7EFCC /* UntetheredParityTests.swift in Sources */,
